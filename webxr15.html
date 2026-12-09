@@ -16,9 +16,9 @@
           this.el.addEventListener('body-loaded', () => {
             const body = this.el.body;
             body.allowSleep = true;
-            body.sleepSpeedLimit = 0.2;
-            body.sleepTimeLimit = 0.3;
-            // Start each block completely frozen/asleep so the tower doesn't jitter or fall on spawn
+            // Higher sleep thresholds make blocks freeze quickly after being bumped so they stop vibrating
+            body.sleepSpeedLimit = 0.35;
+            body.sleepTimeLimit = 0.2;
             body.sleep();
           });
         },
@@ -43,7 +43,13 @@
           if (!currentlyGrabbed && this.isGrabbed) {
             this.isGrabbed = false;
 
-            this.el.body.position.copy(this.el.object3D.position);
+            // Lift the released block by 2mm so if your hand was slightly inside the top layer,
+            // it drops gently instead of explosively bouncing out of the block below it
+            this.el.body.position.set(
+              this.el.object3D.position.x,
+              this.el.object3D.position.y + 0.002,
+              this.el.object3D.position.z
+            );
             this.el.body.quaternion.copy(this.el.object3D.quaternion);
             this.el.body.velocity.set(0, 0, 0);
             this.el.body.angularVelocity.set(0, 0, 0);
@@ -55,19 +61,18 @@
         }
       });
 
-      // Builds a 15-level Jenga tower flush on level ground (Y = 0)
+      // Builds a 12-level Jenga tower flush on level ground (Y = 0)
       AFRAME.registerComponent('jenga-tower', {
         init: function () {
-          const levels = 15;
-          const blockLength = 0.24; // Slightly larger for easier floor-level grabbing
+          const levels = 12; // 12 levels keeps physics stable without stack crushing
+          const blockLength = 0.24;
           const blockWidth = 0.08;
           const blockHeight = 0.06;
-          const sideGap = 0.002; // Tiny horizontal spacing so side-by-side blocks don't push apart
+          const sideGap = 0.004; // Wider side gap stops neighboring blocks from rubbing and vibrating
           const colors = ['#e63946', '#457b9d', '#2a9d8f'];
 
           for (let level = 0; level < levels; level++) {
             const isEven = level % 2 === 0;
-            // Zero vertical gap so every layer rests flush on the layer below it (and level 0 rests flush on Y=0)
             const y = (level * blockHeight) + (blockHeight / 2);
 
             for (let i = -1; i <= 1; i++) {
@@ -88,7 +93,8 @@
               block.setAttribute('obb-collider', '');
               block.setAttribute('grabbable', '');
               block.setAttribute('hold-physics', '');
-              block.setAttribute('dynamic-body', 'mass: 3.0; linearDamping: 0.4; angularDamping: 0.5;');
+              // High damping absorbs vibration immediately; mass 1.0 prevents heavy top blocks from crushing lower layers
+              block.setAttribute('dynamic-body', 'mass: 1.0; linearDamping: 0.7; angularDamping: 0.8;');
 
               this.el.appendChild(block);
             }
@@ -98,9 +104,10 @@
     </script>
   </head>
   <body>
+    <!-- 40 solver iterations keeps tall stacks rigid without jittering -->
     <a-scene
       webxr="optionalFeatures: hand-tracking;"
-      physics="gravity: -9.8; friction: 0.5; restitution: 0.0; iterations: 25; allowSleep: true; debug: false;"
+      physics="gravity: -9.8; friction: 0.6; restitution: 0.0; iterations: 40; allowSleep: true; debug: false;"
     >
       <!-- Environment & Lighting -->
       <a-sky color="#14213d"></a-sky>
