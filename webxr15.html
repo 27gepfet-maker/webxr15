@@ -7,177 +7,67 @@
     <script src="https://cdn.jsdelivr.net/gh/c-frame/aframe-physics-system@v4.2.2/dist/aframe-physics-system.min.js"></script>
 
     <script>
-      // 1. Reliable Pinch-Proximity Grabber (replaces finicky OBB collider grabbing)
-      AFRAME.registerComponent('pinch-grabber', {
-        schema: {
-          reach: { type: 'number', default: 0.11 } // 11cm pinch radius around fingertips
-        },
-
+      AFRAME.registerComponent('hold-physics', {
         init: function () {
-          this.grabbedBlock = null;
-          this.hoveredBlock = null;
-          this.pinchPos = new THREE.Vector3();
-          this.blockPos = new THREE.Vector3();
-          this.grabOffset = new THREE.Vector3();
-          this.grabQuatOffset = new THREE.Quaternion();
-          this.handQuat = new THREE.Quaternion();
-          this.handInvQuat = new THREE.Quaternion();
+          this.isGrabbed = false;
 
-          this.el.addEventListener('pinchstarted', (evt) => {
-            // Use exact pinch midpoint from WebXR if available, otherwise hand position
-            if (evt.detail && evt.detail.position) {
-              this.pinchPos.copy(evt.detail.position);
-            } else {
-              this.el.object3D.getWorldPosition(this.pinchPos);
-            }
+          // Check both hands every frame to see if this entity is currently grabbed
+          this.leftHand = document.querySelector('#leftHand');
+          this.rightHand = document.querySelector('#rightHand');
 
-            const target = this.findClosestBlock(this.pinchPos);
-            if (!target) return;
-
-            this.grabbedBlock = target;
-            this.clearHighlight();
-
-            // Wake and switch block to KINEMATIC so it follows hand smoothly
-            if (target.body) {
-              target.body.wakeUp();
-              target.body.type = CANNON.Body.KINEMATIC;
-              target.body.velocity.set(0, 0, 0);
-              target.body.angularVelocity.set(0, 0, 0);
-            }
-
-            // Store relative offset so the block doesn't snap awkwardly into your palm
-            this.el.object3D.getWorldQuaternion(this.handQuat);
-            this.handInvQuat.copy(this.handQuat).invert();
-
-            target.object3D.getWorldPosition(this.blockPos);
-            this.grabOffset.copy(this.blockPos).sub(this.pinchPos).applyQuaternion(this.handInvQuat);
-            this.grabQuatOffset.copy(this.handInvQuat).multiply(target.object3D.quaternion);
-          });
-
-          this.el.addEventListener('pinchended', () => {
-            if (!this.grabbedBlock) return;
-            const block = this.grabbedBlock;
-            this.grabbedBlock = null;
-
-            if (block.body) {
-              // Auto-level slight hand tilts (< 25 degrees) so placing on top doesn't tip the tower
-              const euler = new THREE.Euler().setFromQuaternion(block.object3D.quaternion, 'YXZ');
-              if (Math.abs(euler.x) < 0.45 && Math.abs(euler.z) < 0.45) {
-                euler.x = 0;
-                euler.z = 0;
-                block.object3D.quaternion.setFromEuler(euler);
-              }
-
-              // Lift by 3mm on release so it settles cleanly onto the layer below without bouncing
-              block.body.position.set(
-                block.object3D.position.x,
-                block.object3D.position.y + 0.003,
-                block.object3D.position.z
-              );
-              block.body.quaternion.copy(block.object3D.quaternion);
-              block.body.velocity.set(0, 0, 0);
-              block.body.angularVelocity.set(0, 0, 0);
-
-              block.body.type = CANNON.Body.DYNAMIC;
-              block.body.updateMassProperties();
-              block.body.wakeUp();
-            }
-          });
-        },
-
-        findClosestBlock: function (point) {
-          const blocks = document.querySelectorAll('.jenga-block');
-          let closest = null;
-          let minDist = this.data.reach;
-
-          blocks.forEach((b) => {
-            // Skip if already held by the other hand
-            if (b.body && b.body.type === CANNON.Body.KINEMATIC) return;
-            b.object3D.getWorldPosition(this.blockPos);
-            const dist = point.distanceTo(this.blockPos);
-            if (dist < minDist) {
-              minDist = dist;
-              closest = b;
-            }
-          });
-          return closest;
-        },
-
-        clearHighlight: function () {
-          if (this.hoveredBlock) {
-            this.hoveredBlock.setAttribute('material', 'emissive', '#000000');
-            this.hoveredBlock = null;
-          }
-        },
-
-        tick: function () {
-          this.el.object3D.getWorldPosition(this.pinchPos);
-          this.el.object3D.getWorldQuaternion(this.handQuat);
-
-          // Move currently pinched block with the hand
-          if (this.grabbedBlock) {
-            const rotatedOffset = this.grabOffset.clone().applyQuaternion(this.handQuat);
-            this.grabbedBlock.object3D.position.copy(this.pinchPos).add(rotatedOffset);
-            this.grabbedBlock.object3D.quaternion.copy(this.handQuat).multiply(this.grabQuatOffset);
-            return;
-          }
-
-          // Highlight whichever block will be grabbed if you pinch right now
-          const candidate = this.findClosestBlock(this.pinchPos);
-          if (candidate !== this.hoveredBlock) {
-            this.clearHighlight();
-            if (candidate) {
-              this.hoveredBlock = candidate;
-              candidate.setAttribute('material', 'emissive', '#333333');
-            }
-          }
-        }
-      });
-
-      // 2. Stabilizes blocks so untouched layers stay rock-solid and don't collapse randomly
-      AFRAME.registerComponent('stable-block', {
-        init: function () {
+          // Configure sleep thresholds once the Cannon.js physics body is initialized
           this.el.addEventListener('body-loaded', () => {
             const body = this.el.body;
             body.allowSleep = true;
-            body.sleepSpeedLimit = 0.45;
-            body.sleepTimeLimit = 0.15;
+            body.sleepSpeedLimit = 0.25;
+            body.sleepTimeLimit = 0.3;
             body.sleep();
           });
         },
 
         tick: function () {
-          const body = this.el.body;
-          if (!body || body.type === CANNON.Body.KINEMATIC) return;
+          if (!this.el.body) return;
 
-          // Damp out tiny micro-vibrations immediately so upper layers don't creep off-center
-          if (body.sleepState === CANNON.Body.AWAKE) {
-            if (body.velocity.length() < 0.035 && body.angularVelocity.length() < 0.035) {
-              body.velocity.set(0, 0, 0);
-              body.angularVelocity.set(0, 0, 0);
-              body.sleep();
-            }
+          const leftGrab = this.leftHand?.components['hand-tracking-grab-controls']?.grabbedEl;
+          const rightGrab = this.rightHand?.components['hand-tracking-grab-controls']?.grabbedEl;
+          const currentlyGrabbed = (leftGrab === this.el || rightGrab === this.el);
+
+          // Transition: Just Grabbed
+          if (currentlyGrabbed && !this.isGrabbed) {
+            this.isGrabbed = true;
+            this.el.body.wakeUp();
+            // CANNON.Body.KINEMATIC = 2 -> Physics system copies FROM object3D TO body
+            this.el.body.type = CANNON.Body.KINEMATIC;
+            this.el.body.velocity.set(0, 0, 0);
+            this.el.body.angularVelocity.set(0, 0, 0);
+          }
+
+          // Transition: Just Released
+          if (!currentlyGrabbed && this.isGrabbed) {
+            this.isGrabbed = false;
+
+            // Sync final hand transform into CANNON body
+            this.el.body.position.copy(this.el.object3D.position);
+            this.el.body.quaternion.copy(this.el.object3D.quaternion);
+            this.el.body.velocity.set(0, 0, 0);
+            this.el.body.angularVelocity.set(0, 0, 0);
+
+            // CANNON.Body.DYNAMIC = 1 -> Gravity takes over and recalculates inertia
+            this.el.body.type = CANNON.Body.DYNAMIC;
+            this.el.body.updateMassProperties();
+            this.el.body.wakeUp();
           }
         }
       });
 
-      // 3. Builds & resets the 10-level Jenga tower
+      // Spawns a 10-level Jenga tower using your exact original block attributes
       AFRAME.registerComponent('jenga-tower', {
         init: function () {
-          this.buildTower();
-        },
-
-        buildTower: function () {
-          // Clear existing blocks if resetting
-          while (this.el.firstChild) {
-            this.el.removeChild(this.el.firstChild);
-          }
-
           const levels = 10;
           const blockLength = 0.21;
           const blockWidth = 0.07;
           const blockHeight = 0.045;
-          const sideGap = 0.005; // 5mm gap lets middle blocks slide out without dragging neighbors
+          const gap = 0.003;
           const colors = ['#e63946', '#457b9d', '#2a9d8f'];
 
           for (let level = 0; level < levels; level++) {
@@ -186,13 +76,12 @@
 
             for (let i = -1; i <= 1; i++) {
               const block = document.createElement('a-box');
-              const offset = i * (blockWidth + sideGap);
+              const offset = i * (blockWidth + gap);
 
               const x = isEven ? 0 : offset;
               const z = isEven ? offset : 0;
               const rotY = isEven ? 0 : 90;
 
-              block.classList.add('jenga-block');
               block.setAttribute('position', `${x} ${y} ${z}`);
               block.setAttribute('rotation', `0 ${rotY} 0`);
               block.setAttribute('width', blockLength);
@@ -200,41 +89,13 @@
               block.setAttribute('depth', blockWidth);
               block.setAttribute('color', colors[level % colors.length]);
 
-              block.setAttribute('stable-block', '');
-              block.setAttribute('dynamic-body', 'mass: 1.0; linearDamping: 0.85; angularDamping: 0.9;');
+              // Your exact original grabbing & physics attributes
+              block.setAttribute('obb-collider', '');
+              block.setAttribute('grabbable', '');
+              block.setAttribute('hold-physics', '');
+              block.setAttribute('dynamic-body', 'mass: 2.0; linearDamping: 0.6; angularDamping: 0.7;');
 
               this.el.appendChild(block);
-            }
-          }
-        }
-      });
-
-      // 4. Touch-to-reset button on the table
-      AFRAME.registerComponent('reset-button', {
-        init: function () {
-          this.leftHand = document.querySelector('#leftHand');
-          this.rightHand = document.querySelector('#rightHand');
-          this.btnPos = new THREE.Vector3();
-          this.handPos = new THREE.Vector3();
-          this.cooldown = false;
-        },
-
-        tick: function () {
-          if (this.cooldown) return;
-          this.el.object3D.getWorldPosition(this.btnPos);
-
-          for (const hand of [this.leftHand, this.rightHand]) {
-            if (!hand) continue;
-            hand.object3D.getWorldPosition(this.handPos);
-            if (this.btnPos.distanceTo(this.handPos) < 0.07) {
-              this.cooldown = true;
-              this.el.setAttribute('color', '#2a9d8f');
-              document.querySelector('[jenga-tower]').components['jenga-tower'].buildTower();
-              setTimeout(() => {
-                this.el.setAttribute('color', '#e63946');
-                this.cooldown = false;
-              }, 1000);
-              break;
             }
           }
         }
@@ -244,34 +105,29 @@
   <body>
     <a-scene
       webxr="optionalFeatures: hand-tracking;"
-      physics="gravity: -9.8; friction: 0.45; restitution: 0.0; iterations: 50; allowSleep: true; debug: false;"
+      physics="gravity: -9.8; friction: 0.5; restitution: 0.0; iterations: 30; allowSleep: true; debug: false;"
     >
       <!-- Environment & Lighting -->
       <a-sky color="#14213d"></a-sky>
       <a-plane position="0 0 -2" rotation="-90 0 0" width="8" height="8" color="#2b2d42" static-body></a-plane>
 
-      <!-- Table at comfortable reach (top surface at Y = 0.65, Z = -0.60) -->
-      <a-box position="0 0.60 -0.60" width="0.85" height="0.10" depth="0.85" color="#8d99ae" static-body></a-box>
-      <a-box position="0 0.275 -0.60" width="0.25" height="0.55" depth="0.25" color="#4a4e69" static-body></a-box>
-      <a-text value="PINCH BLOCKS TO PULL & STACK" position="0 0.66 -0.25" rotation="-45 0 0" align="center" width="1.1" color="#fca311"></a-text>
+      <!-- Table at comfortable reach (top sits at Y = 0.65, Z = -0.60) -->
+      <a-box position="0 0.625 -0.60" width="0.75" height="0.05" depth="0.75" color="#8d99ae" static-body></a-box>
+      <a-text value="PINCH BLOCKS TO PLAY" position="0 0.68 -0.30" rotation="-35 0 0" align="center" width="1.1" color="#fca311"></a-text>
 
-      <!-- Touch-to-Reset Button on front-left corner of table -->
-      <a-box position="-0.30 0.67 -0.32" width="0.10" height="0.04" depth="0.10" color="#e63946" reset-button></a-box>
-      <a-text value="RESET" position="-0.30 0.71 -0.32" align="center" width="0.8" color="#ffffff"></a-text>
-
-      <!-- Left & Right Hands using custom pinch-grabber -->
+      <!-- Left & Right Hands (Your exact original setup) -->
       <a-entity
         id="leftHand"
         hand-tracking-controls="hand: left; modelStyle: mesh; modelColor: #edf2f4;"
-        pinch-grabber
+        hand-tracking-grab-controls="hand: left;"
       ></a-entity>
       <a-entity
         id="rightHand"
         hand-tracking-controls="hand: right; modelStyle: mesh; modelColor: #edf2f4;"
-        pinch-grabber
+        hand-tracking-grab-controls="hand: right;"
       ></a-entity>
 
-      <!-- Jenga Tower resting flush on the table (Y = 0.65, Z = -0.60) -->
+      <!-- Jenga Tower sitting right on top of the table (Y = 0.65) -->
       <a-entity position="0 0.65 -0.60" jenga-tower></a-entity>
     </a-scene>
   </body>
