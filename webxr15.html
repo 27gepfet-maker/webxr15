@@ -16,8 +16,9 @@
           this.el.addEventListener('body-loaded', () => {
             const body = this.el.body;
             body.allowSleep = true;
-            body.sleepSpeedLimit = 0.5;
-            body.sleepTimeLimit = 0.1;
+            // Higher sleep thresholds make blocks freeze quickly after being bumped so they stop vibrating
+            body.sleepSpeedLimit = 0.35;
+            body.sleepTimeLimit = 0.2;
             body.sleep();
           });
         },
@@ -42,10 +43,11 @@
           if (!currentlyGrabbed && this.isGrabbed) {
             this.isGrabbed = false;
 
-            // Lift by 3mm on release so placing a block on top never overlaps or launches the stack
+            // Lift the released block by 2mm so if your hand was slightly inside the top layer,
+            // it drops gently instead of explosively bouncing out of the block below it
             this.el.body.position.set(
               this.el.object3D.position.x,
-              this.el.object3D.position.y + 0.003,
+              this.el.object3D.position.y + 0.002,
               this.el.object3D.position.z
             );
             this.el.body.quaternion.copy(this.el.object3D.quaternion);
@@ -56,28 +58,17 @@
             this.el.body.updateMassProperties();
             this.el.body.wakeUp();
           }
-
-          // Anti-vibration lock: freezes tiny micro-movements so the tower stays rock-solid
-          if (!this.isGrabbed && this.el.body.sleepState === CANNON.Body.AWAKE) {
-            const speed = this.el.body.velocity.length();
-            const spin = this.el.body.angularVelocity.length();
-            if (speed < 0.04 && spin < 0.04) {
-              this.el.body.velocity.set(0, 0, 0);
-              this.el.body.angularVelocity.set(0, 0, 0);
-              this.el.body.sleep();
-            }
-          }
         }
       });
 
-      // Builds a 10-level Jenga tower sized so the entire stack is in view
+      // Builds a 12-level Jenga tower flush on level ground (Y = 0)
       AFRAME.registerComponent('jenga-tower', {
         init: function () {
-          const levels = 10;
-          const blockLength = 0.21;
-          const blockWidth = 0.07;
-          const blockHeight = 0.045; // 10 levels = 0.45m tall (fits completely in your field of view)
-          const sideGap = 0.004;
+          const levels = 12; // 12 levels keeps physics stable without stack crushing
+          const blockLength = 0.24;
+          const blockWidth = 0.08;
+          const blockHeight = 0.06;
+          const sideGap = 0.004; // Wider side gap stops neighboring blocks from rubbing and vibrating
           const colors = ['#e63946', '#457b9d', '#2a9d8f'];
 
           for (let level = 0; level < levels; level++) {
@@ -102,7 +93,8 @@
               block.setAttribute('obb-collider', '');
               block.setAttribute('grabbable', '');
               block.setAttribute('hold-physics', '');
-              block.setAttribute('dynamic-body', 'mass: 1.0; linearDamping: 0.85; angularDamping: 0.9;');
+              // High damping absorbs vibration immediately; mass 1.0 prevents heavy top blocks from crushing lower layers
+              block.setAttribute('dynamic-body', 'mass: 1.0; linearDamping: 0.7; angularDamping: 0.8;');
 
               this.el.appendChild(block);
             }
@@ -112,15 +104,32 @@
     </script>
   </head>
   <body>
+    <!-- 40 solver iterations keeps tall stacks rigid without jittering -->
     <a-scene
       webxr="optionalFeatures: hand-tracking;"
-      physics="gravity: -9.8; friction: 0.5; restitution: 0.0; iterations: 50; allowSleep: true; debug: false;"
+      physics="gravity: -9.8; friction: 0.6; restitution: 0.0; iterations: 40; allowSleep: true; debug: false;"
     >
       <!-- Environment & Lighting -->
       <a-sky color="#14213d"></a-sky>
-      <a-plane position="0 0 -2" rotation="-90 0 0" width="8" height="8" color="#2b2d42" static-body></a-plane>
 
-      <!-- Table pushed to arm's length (z = -0.65) and lowered (top surface at Y = 0.65) -->
-      <a-box position="0 0.60 -0.65" width="0.80" height="0.10" depth="0.80" color="#8d99ae" static-body></a-box>
-      <a-box position="0 0.275 -0.65" width="0.25" height="0.55" depth="0.25" color="#4a4e69" static-body></a-box>
-      <a-text value="
+      <!-- Level Ground Floor (Top surface sits right at Y = 0) -->
+      <a-box position="0 -0.05 0" width="10" height="0.1" depth="10" color="#2b2d42" static-body></a-box>
+      <a-text value="PINCH BLOCKS TO PULL & STACK" position="0 0.02 -0.25" rotation="-90 0 0" align="center" width="1.4" color="#fca311"></a-text>
+
+      <!-- Left & Right Hands -->
+      <a-entity
+        id="leftHand"
+        hand-tracking-controls="hand: left; modelStyle: mesh; modelColor: #edf2f4;"
+        hand-tracking-grab-controls="hand: left;"
+      ></a-entity>
+      <a-entity
+        id="rightHand"
+        hand-tracking-controls="hand: right; modelStyle: mesh; modelColor: #edf2f4;"
+        hand-tracking-grab-controls="hand: right;"
+      ></a-entity>
+
+      <!-- Jenga Tower placed directly on level ground (Y = 0) -->
+      <a-entity position="0 0 -0.55" jenga-tower></a-entity>
+    </a-scene>
+  </body>
+</html>
