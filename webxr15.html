@@ -16,7 +16,6 @@
           this.el.addEventListener('body-loaded', () => {
             const body = this.el.body;
             body.allowSleep = true;
-            // Freeze blocks immediately whenever they slow down so micro-jitters cannot build up
             body.sleepSpeedLimit = 0.5;
             body.sleepTimeLimit = 0.1;
             body.sleep();
@@ -58,7 +57,7 @@
             this.el.body.wakeUp();
           }
 
-          // Anti-vibration lock: if a block is awake, not grabbed, and barely moving, force it back to sleep
+          // Anti-vibration lock: freezes tiny micro-movements so the tower stays rock-solid
           if (!this.isGrabbed && this.el.body.sleepState === CANNON.Body.AWAKE) {
             const speed = this.el.body.velocity.length();
             const spin = this.el.body.angularVelocity.length();
@@ -71,14 +70,14 @@
         }
       });
 
-      // Builds a 10-level Jenga tower on top of the waist-high table
+      // Builds a 10-level Jenga tower sized so the entire stack is in view
       AFRAME.registerComponent('jenga-tower', {
         init: function () {
-          const levels = 10; // 10 levels at waist height puts the top right at chest/eye level
-          const blockLength = 0.24;
-          const blockWidth = 0.08;
-          const blockHeight = 0.06;
-          const sideGap = 0.005; // 5mm gap stops blocks from rubbing together when pulled out
+          const levels = 10;
+          const blockLength = 0.21;
+          const blockWidth = 0.07;
+          const blockHeight = 0.045; // 10 levels = 0.45m tall (fits completely in your field of view)
+          const sideGap = 0.004;
           const colors = ['#e63946', '#457b9d', '#2a9d8f'];
 
           for (let level = 0; level < levels; level++) {
@@ -119,4 +118,9 @@
     >
       <!-- Environment & Lighting -->
       <a-sky color="#14213d"></a-sky>
-      <a-plane position="0 0 -2" rotation="-9
+      <a-plane position="0 0 -2" rotation="-90 0 0" width="8" height="8" color="#2b2d42" static-body></a-plane>
+
+      <!-- Table pushed to arm's length (z = -0.65) and lowered (top surface at Y = 0.65) -->
+      <a-box position="0 0.60 -0.65" width="0.80" height="0.10" depth="0.80" color="#8d99ae" static-body></a-box>
+      <a-box position="0 0.275 -0.65" width="0.25" height="0.55" depth="0.25" color="#4a4e69" static-body></a-box>
+      <a-text value="
