@@ -10,17 +10,16 @@
       AFRAME.registerComponent('hold-physics', {
         init: function () {
           this.isGrabbed = false;
-
-          // Check both hands every frame to see if this entity is currently grabbed
           this.leftHand = document.querySelector('#leftHand');
           this.rightHand = document.querySelector('#rightHand');
 
-          // Configure sleep thresholds once the Cannon.js physics body is initialized
           this.el.addEventListener('body-loaded', () => {
             const body = this.el.body;
             body.allowSleep = true;
-            body.sleepSpeedLimit = 0.15; // Freeze when moving slower than 0.15 m/s
-            body.sleepTimeLimit = 0.5;   // Freeze after 0.5 seconds of low movement
+            body.sleepSpeedLimit = 0.2;
+            body.sleepTimeLimit = 0.3;
+            // Start each block completely frozen/asleep so the tower doesn't jitter or fall on spawn
+            body.sleep();
           });
         },
 
@@ -35,7 +34,6 @@
           if (currentlyGrabbed && !this.isGrabbed) {
             this.isGrabbed = true;
             this.el.body.wakeUp();
-            // CANNON.Body.KINEMATIC = 2 -> Physics system copies FROM object3D TO body
             this.el.body.type = CANNON.Body.KINEMATIC;
             this.el.body.velocity.set(0, 0, 0);
             this.el.body.angularVelocity.set(0, 0, 0);
@@ -45,13 +43,11 @@
           if (!currentlyGrabbed && this.isGrabbed) {
             this.isGrabbed = false;
 
-            // Sync final hand transform into CANNON body
             this.el.body.position.copy(this.el.object3D.position);
             this.el.body.quaternion.copy(this.el.object3D.quaternion);
             this.el.body.velocity.set(0, 0, 0);
             this.el.body.angularVelocity.set(0, 0, 0);
 
-            // CANNON.Body.DYNAMIC = 1 -> Gravity takes over and recalculates inertia
             this.el.body.type = CANNON.Body.DYNAMIC;
             this.el.body.updateMassProperties();
             this.el.body.wakeUp();
@@ -59,23 +55,24 @@
         }
       });
 
-      // Automatically builds a 15-level (45-block) Jenga tower using your exact block proportions
+      // Builds a 15-level Jenga tower flush on level ground (Y = 0)
       AFRAME.registerComponent('jenga-tower', {
         init: function () {
           const levels = 15;
-          const blockLength = 0.18; // 3x width so 3 side-by-side blocks form a square layer
-          const blockWidth = 0.06;
-          const blockHeight = 0.05;
-          const gap = 0.001; // Tiny gap keeps physics stable on spawn
+          const blockLength = 0.24; // Slightly larger for easier floor-level grabbing
+          const blockWidth = 0.08;
+          const blockHeight = 0.06;
+          const sideGap = 0.002; // Tiny horizontal spacing so side-by-side blocks don't push apart
           const colors = ['#e63946', '#457b9d', '#2a9d8f'];
 
           for (let level = 0; level < levels; level++) {
             const isEven = level % 2 === 0;
-            const y = (level * (blockHeight + gap)) + (blockHeight / 2);
+            // Zero vertical gap so every layer rests flush on the layer below it (and level 0 rests flush on Y=0)
+            const y = (level * blockHeight) + (blockHeight / 2);
 
             for (let i = -1; i <= 1; i++) {
               const block = document.createElement('a-box');
-              const offset = i * (blockWidth + gap);
+              const offset = i * (blockWidth + sideGap);
 
               const x = isEven ? 0 : offset;
               const z = isEven ? offset : 0;
@@ -101,18 +98,16 @@
     </script>
   </head>
   <body>
-    <!-- Friction lowered to 0.45 so pinched blocks can slide out smoothly without knocking the whole tower over -->
     <a-scene
       webxr="optionalFeatures: hand-tracking;"
-      physics="gravity: -9.8; friction: 0.45; restitution: 0.0; iterations: 20; allowSleep: true; debug: false;"
+      physics="gravity: -9.8; friction: 0.5; restitution: 0.0; iterations: 25; allowSleep: true; debug: false;"
     >
       <!-- Environment & Lighting -->
       <a-sky color="#14213d"></a-sky>
-      <a-plane position="0 0 -2" rotation="-90 0 0" width="8" height="8" color="#2b2d42" static-body></a-plane>
 
-      <!-- Main Jenga Table (Centered in front of you so both hands reach easily) -->
-      <a-box position="0 0.72 -0.5" width="0.70" height="0.05" depth="0.70" color="#8d99ae" static-body></a-box>
-      <a-text value="PINCH BLOCKS TO PULL & STACK" position="0 0.78 -0.22" rotation="-35 0 0" align="center" width="1.1" color="#fca311"></a-text>
+      <!-- Level Ground Floor (Top surface sits right at Y = 0) -->
+      <a-box position="0 -0.05 0" width="10" height="0.1" depth="10" color="#2b2d42" static-body></a-box>
+      <a-text value="PINCH BLOCKS TO PULL & STACK" position="0 0.02 -0.25" rotation="-90 0 0" align="center" width="1.4" color="#fca311"></a-text>
 
       <!-- Left & Right Hands -->
       <a-entity
@@ -126,8 +121,8 @@
         hand-tracking-grab-controls="hand: right;"
       ></a-entity>
 
-      <!-- Jenga Tower stacked directly on top of the table (0.72 + 0.025 = 0.745) -->
-      <a-entity position="0 0.745 -0.5" jenga-tower></a-entity>
+      <!-- Jenga Tower placed directly on level ground (Y = 0) -->
+      <a-entity position="0 0 -0.55" jenga-tower></a-entity>
     </a-scene>
   </body>
 </html>
