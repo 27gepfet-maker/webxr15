@@ -2,23 +2,25 @@
 <html>
   <head>
     <meta charset="utf-8" />
-    <title>VR Hand-Tracking Jenga</title>
+    <title>Project 1.5 - Steady-Hand Tower Builder</title>
     <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
     <script src="https://cdn.jsdelivr.net/gh/c-frame/aframe-physics-system@v4.2.2/dist/aframe-physics-system.min.js"></script>
 
     <script>
-      // Handles switching physics between kinematic (held) and dynamic (gravity)
       AFRAME.registerComponent('hold-physics', {
         init: function () {
           this.isGrabbed = false;
+
+          // Check both hands every frame to see if this entity is currently grabbed
           this.leftHand = document.querySelector('#leftHand');
           this.rightHand = document.querySelector('#rightHand');
 
+          // Configure sleep thresholds once the Cannon.js physics body is initialized
           this.el.addEventListener('body-loaded', () => {
             const body = this.el.body;
             body.allowSleep = true;
-            body.sleepSpeedLimit = 0.1;
-            body.sleepTimeLimit = 0.5;
+            body.sleepSpeedLimit = 0.15; // Freeze when moving slower than 0.15 m/s
+            body.sleepTimeLimit = 0.5;   // Freeze after 0.5 seconds of low movement
           });
         },
 
@@ -29,10 +31,11 @@
           const rightGrab = this.rightHand?.components['hand-tracking-grab-controls']?.grabbedEl;
           const currentlyGrabbed = (leftGrab === this.el || rightGrab === this.el);
 
-          // Transition: Just Grabbed (Pinched)
+          // Transition: Just Grabbed
           if (currentlyGrabbed && !this.isGrabbed) {
             this.isGrabbed = true;
             this.el.body.wakeUp();
+            // CANNON.Body.KINEMATIC = 2 -> Physics system copies FROM object3D TO body
             this.el.body.type = CANNON.Body.KINEMATIC;
             this.el.body.velocity.set(0, 0, 0);
             this.el.body.angularVelocity.set(0, 0, 0);
@@ -42,11 +45,13 @@
           if (!currentlyGrabbed && this.isGrabbed) {
             this.isGrabbed = false;
 
+            // Sync final hand transform into CANNON body
             this.el.body.position.copy(this.el.object3D.position);
             this.el.body.quaternion.copy(this.el.object3D.quaternion);
             this.el.body.velocity.set(0, 0, 0);
             this.el.body.angularVelocity.set(0, 0, 0);
 
+            // CANNON.Body.DYNAMIC = 1 -> Gravity takes over and recalculates inertia
             this.el.body.type = CANNON.Body.DYNAMIC;
             this.el.body.updateMassProperties();
             this.el.body.wakeUp();
@@ -54,31 +59,24 @@
         }
       });
 
-      // Automatically builds an 18-level Jenga tower (54 blocks)
+      // Builds the Jenga tower using your exact block physics & colors
       AFRAME.registerComponent('jenga-tower', {
-        schema: {
-          levels: { type: 'number', default: 18 },
-          blockLength: { type: 'number', default: 0.21 }, // 3x width
-          blockWidth: { type: 'number', default: 0.07 },
-          blockHeight: { type: 'number', default: 0.042 },
-          gap: { type: 'number', default: 0.0015 } // Tiny gap prevents initial physics explosion
-        },
-
         init: function () {
-          const { levels, blockLength, blockWidth, blockHeight, gap } = this.data;
-          // Alternating warm wood tones so you can easily tell blocks apart
-          const woodColors = ['#deb887', '#d2a679', '#c69363'];
+          const levels = 12;
+          const blockLength = 0.18;
+          const blockWidth = 0.06;
+          const blockHeight = 0.05;
+          const gap = 0.001;
+          const colors = ['#e63946', '#457b9d', '#2a9d8f'];
 
           for (let level = 0; level < levels; level++) {
             const isEven = level % 2 === 0;
-            // Calculate Y height for each layer
             const y = (level * (blockHeight + gap)) + (blockHeight / 2);
 
             for (let i = -1; i <= 1; i++) {
               const block = document.createElement('a-box');
               const offset = i * (blockWidth + gap);
 
-              // Alternate orientation by 90 degrees every level
               const x = isEven ? 0 : offset;
               const z = isEven ? offset : 0;
               const rotY = isEven ? 0 : 90;
@@ -88,13 +86,12 @@
               block.setAttribute('width', blockLength);
               block.setAttribute('height', blockHeight);
               block.setAttribute('depth', blockWidth);
-              block.setAttribute('color', woodColors[(level + i + 1) % woodColors.length]);
+              block.setAttribute('color', colors[level % colors.length]);
 
-              // Enable VR hand-tracking pinch and physics
               block.setAttribute('obb-collider', '');
               block.setAttribute('grabbable', '');
               block.setAttribute('hold-physics', '');
-              block.setAttribute('dynamic-body', 'mass: 1.5; linearDamping: 0.4; angularDamping: 0.5;');
+              block.setAttribute('dynamic-body', 'mass: 3.0; linearDamping: 0.4; angularDamping: 0.5;');
 
               this.el.appendChild(block);
             }
@@ -104,24 +101,24 @@
     </script>
   </head>
   <body>
-    <!-- Friction lowered slightly to 0.35 so blocks can slide out cleanly when pinched -->
+    <!-- Friction set to 0.45 so blocks can slide out cleanly when pinched without tipping the whole tower -->
     <a-scene
       webxr="optionalFeatures: hand-tracking;"
-      physics="gravity: -9.8; friction: 0.35; restitution: 0.0; iterations: 25; allowSleep: true; debug: false;"
+      physics="gravity: -9.8; friction: 0.45; restitution: 0.0; iterations: 20; allowSleep: true; debug: false;"
     >
       <!-- Environment & Lighting -->
       <a-sky color="#14213d"></a-sky>
-      <a-light type="ambient" color="#ffffff" intensity="0.6"></a-light>
-      <a-light type="directional" position="1 3 2" intensity="0.8"></a-light>
-
-      <!-- Floor -->
       <a-plane position="0 0 -2" rotation="-90 0 0" width="8" height="8" color="#2b2d42" static-body></a-plane>
 
-      <!-- Centered Jenga Table (Top surface sits at Y = 0.75) -->
-      <a-box position="0 0.725 -0.45" width="0.75" height="0.05" depth="0.75" color="#4a4e69" static-body></a-box>
-      <a-text value="PINCH BLOCKS WITH EITHER HAND" position="0 0.76 -0.15" rotation="-45 0 0" align="center" width="1.1" color="#fca311"></a-text>
+      <!-- Supply Table (Left/Center-Left) -->
+      <a-box position="-0.35 0.72 -0.5" width="0.55" height="0.05" depth="0.55" color="#8d99ae" static-body></a-box>
+      <a-text value="PLACE PULLED BLOCKS HERE" position="-0.35 0.82 -0.7" align="center" width="1.1" color="#8d99ae"></a-text>
 
-      <!-- Left & Right Hand Tracking + Pinch Grab Controls -->
+      <!-- Target Build Pedestal (Right/Center-Right) -->
+      <a-box position="0.30 0.72 -0.5" width="0.45" height="0.05" depth="0.45" color="#fca311" static-body></a-box>
+      <a-text value="JENGA TOWER" position="0.30 0.82 -0.7" align="center" width="1.2" color="#fca311"></a-text>
+
+      <!-- Left & Right Hands -->
       <a-entity
         id="leftHand"
         hand-tracking-controls="hand: left; modelStyle: mesh; modelColor: #edf2f4;"
@@ -132,9 +129,3 @@
         hand-tracking-controls="hand: right; modelStyle: mesh; modelColor: #edf2f4;"
         hand-tracking-grab-controls="hand: right;"
       ></a-entity>
-
-      <!-- Jenga Tower Spawn Point (Placed directly on top of the Y=0.75 table surface) -->
-      <a-entity position="0 0.75 -0.45" jenga-tower="levels: 18;"></a-entity>
-    </a-scene>
-  </body>
-</html>
