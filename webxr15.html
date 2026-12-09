@@ -10,17 +10,14 @@
       AFRAME.registerComponent('hold-physics', {
         init: function () {
           this.isGrabbed = false;
-
-          // Check both hands every frame to see if this entity is currently grabbed
           this.leftHand = document.querySelector('#leftHand');
           this.rightHand = document.querySelector('#rightHand');
 
-          // Configure sleep thresholds once the Cannon.js physics body is initialized
           this.el.addEventListener('body-loaded', () => {
             const body = this.el.body;
             body.allowSleep = true;
             body.sleepSpeedLimit = 0.25;
-            body.sleepTimeLimit = 0.3;
+            body.sleepTimeLimit = 0.25;
             body.sleep();
           });
         },
@@ -36,7 +33,6 @@
           if (currentlyGrabbed && !this.isGrabbed) {
             this.isGrabbed = true;
             this.el.body.wakeUp();
-            // CANNON.Body.KINEMATIC = 2 -> Physics system copies FROM object3D TO body
             this.el.body.type = CANNON.Body.KINEMATIC;
             this.el.body.velocity.set(0, 0, 0);
             this.el.body.angularVelocity.set(0, 0, 0);
@@ -46,13 +42,42 @@
           if (!currentlyGrabbed && this.isGrabbed) {
             this.isGrabbed = false;
 
-            // Sync final hand transform into CANNON body
-            this.el.body.position.copy(this.el.object3D.position);
-            this.el.body.quaternion.copy(this.el.object3D.quaternion);
+            const pos = this.el.object3D.position;
+            const quat = this.el.object3D.quaternion;
+
+            // Flatten slight tilts (< 20 deg) so crooked finger releases don't dig into the tower
+            const euler = new THREE.Euler().setFromQuaternion(quat, 'YXZ');
+            if (Math.abs(euler.x) < 0.35 && Math.abs(euler.z) < 0.35) {
+              euler.x = 0;
+              euler.z = 0;
+              quat.setFromEuler(euler);
+            }
+
+            // Prevent overlap bounce: find the highest block directly underneath this one
+            let safeY = pos.y;
+            const blockHeight = 0.045;
+            const allBlocks = document.querySelectorAll('.jenga-block');
+            allBlocks.forEach((other) => {
+              if (other === this.el || !other.body) return;
+              const otherPos = other.object3D.position;
+              const dx = Math.abs(pos.x - otherPos.x);
+              const dz = Math.abs(pos.z - otherPos.z);
+              // If this block is above or clipping into another block within the tower footprint
+              if (dx < 0.14 && dz < 0.14 && pos.y >= otherPos.y - 0.01) {
+                const minAllowedY = otherPos.y + blockHeight + 0.001;
+                if (safeY < minAllowedY) {
+                  safeY = minAllowedY;
+                }
+              }
+            });
+
+            // Sync safe, non-overlapping transform into CANNON body
+            this.el.object3D.position.y = safeY;
+            this.el.body.position.set(pos.x, safeY, pos.z);
+            this.el.body.quaternion.copy(quat);
             this.el.body.velocity.set(0, 0, 0);
             this.el.body.angularVelocity.set(0, 0, 0);
 
-            // CANNON.Body.DYNAMIC = 1 -> Gravity takes over and recalculates inertia
             this.el.body.type = CANNON.Body.DYNAMIC;
             this.el.body.updateMassProperties();
             this.el.body.wakeUp();
@@ -60,7 +85,7 @@
         }
       });
 
-      // Spawns a 10-level Jenga tower using your exact original block attributes
+      // Spawns a 10-level Jenga tower using your original grabbing components
       AFRAME.registerComponent('jenga-tower', {
         init: function () {
           const levels = 10;
@@ -82,6 +107,7 @@
               const z = isEven ? offset : 0;
               const rotY = isEven ? 0 : 90;
 
+              block.classList.add('jenga-block');
               block.setAttribute('position', `${x} ${y} ${z}`);
               block.setAttribute('rotation', `0 ${rotY} 0`);
               block.setAttribute('width', blockLength);
@@ -89,11 +115,10 @@
               block.setAttribute('depth', blockWidth);
               block.setAttribute('color', colors[level % colors.length]);
 
-              // Your exact original grabbing & physics attributes
               block.setAttribute('obb-collider', '');
               block.setAttribute('grabbable', '');
               block.setAttribute('hold-physics', '');
-              block.setAttribute('dynamic-body', 'mass: 2.0; linearDamping: 0.6; angularDamping: 0.7;');
+              block.setAttribute('dynamic-body', 'mass: 0.5; linearDamping: 0.75; angularDamping: 0.85;');
 
               this.el.appendChild(block);
             }
@@ -105,7 +130,7 @@
   <body>
     <a-scene
       webxr="optionalFeatures: hand-tracking;"
-      physics="gravity: -9.8; friction: 0.5; restitution: 0.0; iterations: 30; allowSleep: true; debug: false;"
+      physics="gravity: -9.8; friction: 0.5; restitution: 0.0; iterations: 35; allowSleep: true; contactEquationStiffness: 1e6; contactEquationRelaxation: 4; debug: false;"
     >
       <!-- Environment & Lighting -->
       <a-sky color="#14213d"></a-sky>
